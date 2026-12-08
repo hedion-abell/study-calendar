@@ -285,9 +285,10 @@ let db=null,TODAY=ymd(new Date());const Q={};
 
 /* ---- 저장소: Firebase(가족 공유·여러 기기 동기화) / 연결 전에는 이 기기에만 ---- */
 const FB_VER="10.12.2";
-let FB=ls.get("gb-fb",null);   /* {cfg:{apiKey,...}, code:"가족코드"} */
-/* 가족 연결 링크(#join=...)로 들어오면 이 기기에 저장 */
-try{const m=location.hash.match(/^#join=(.+)$/);if(m){const j=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,"+").replace(/_/g,"/")))));if(j&&j.cfg&&j.cfg.projectId&&j.code){FB=j;ls.set("gb-fb",j)}history.replaceState(null,"",location.pathname+location.search)}}catch(e){}
+/* 가족 공간: 이 주소를 여는 모든 기기가 자동으로 같은 기록을 써요 */
+const FB={cfg:{apiKey:"AIzaSyAZ9wUwAm330_HkEbPuz8ejqlwuvKa8q2o",authDomain:"study-81a52.firebaseapp.com",projectId:"study-81a52",storageBucket:"study-81a52.firebasestorage.app",messagingSenderId:"83112611839",appId:"1:83112611839:web:ead3c4008bb8d304b3a1ca"},code:"family-5yo1ncwnqxoy9gs1hpwl"};
+const OLD=ls.get("gb-fb",null);   /* 예전 방식(가족 코드 직접 연결)으로 쌓인 기록 → 새 공간으로 한 번 옮김 */
+if(location.hash.startsWith("#join="))history.replaceState(null,"",location.pathname+location.search);
 const col=c=>db.collection(`families/${FB.code}/${c}`);
 const saveLocal=()=>ls.set("gb-local",{kids:S.kids,routines:S.routines,days:S.days,books:S.books});
 function put(coll,id,obj){
@@ -312,7 +313,7 @@ function onWErr(e){
 const note=m=>{$("#note").textContent=m};
 function useLocal(msg){
   S.mode="local";const L=ls.get("gb-local",{});for(const c of COLLS)S[c]=L[c]||{};S.loaded=true;
-  note(msg||"지금은 이 기기에만 저장돼요. 설정 탭에서 ‘가족 공유’를 연결하면 여러 기기에서 함께 써요.");render();
+  note(msg||"지금은 이 기기에만 저장돼요.");render();
 }
 const loadJs=src=>new Promise((ok,no)=>{const x=document.createElement("script");x.src=src;x.onload=ok;x.onerror=no;document.head.append(x)});
 (async()=>{
@@ -327,9 +328,13 @@ const loadJs=src=>new Promise((ok,no)=>{const x=document.createElement("script")
     try{await db.enablePersistence({synchronizeTabs:true})}catch(e){}
   }catch(e){clearTimeout(to);useLocal("가족 공유 서버에 연결하지 못했어요. 지금은 이 기기에만 저장돼요.");return}
   S.mode="db";let got=0;
-  /* 처음 연결할 때 이 기기에 있던 기록을 가족 공간으로 올리기 */
-  if(ls.get("gb-migrate",false)){const L=ls.get("gb-local",{});ls.set("gb-migrate",false);
-    for(const c of COLLS)for(const[id,o]of Object.entries(L[c]||{}))col(c).doc(id).set(o).catch(onWErr)}
+  /* 예전 연결(다른 가족 코드)에 있던 기록을 새 가족 공간으로 옮기기 */
+  if(OLD&&OLD.code&&OLD.code!==FB.code&&OLD.cfg&&OLD.cfg.projectId===FB.cfg.projectId){
+    (async()=>{try{let n=0;for(const c of COLLS){const q=await db.collection(`families/${OLD.code}/${c}`).get();for(const d of q.docs){await col(c).doc(d.id).set(d.data());n++}}
+      try{localStorage.removeItem("gb-fb")}catch(e){}if(n)toast(`예전 기록 ${n}개를 가족 공간으로 옮겼어요`)}catch(e){}})();
+  }
+  /* 연결 전 이 기기에만 쌓였던 기록도 한 번 올리기 */
+  if(!ls.get("gb-up",false)){const L=ls.get("gb-local",{});let n=0;for(const c of COLLS)for(const[id,o]of Object.entries(L[c]||{})){col(c).doc(id).set(JSON.parse(JSON.stringify(o))).catch(onWErr);n++}ls.set("gb-up",true)}
   COLLS.forEach((c,i)=>{
     col(c).onSnapshot({includeMetadataChanges:false},s=>{
       const m={};for(const d of s.docs)m[d.id]=JSON.parse(JSON.stringify(d.data()));S[c]=m;
@@ -586,6 +591,7 @@ function setView(){
 const b64u=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const joinLink=()=>location.origin+location.pathname+"#join="+b64u(FB);
 function syncCard(){
+  return `<div class="card"><h2 style="font-size:20px">가족 공유</h2><p class="sub" style="margin:6px 0 0">${S.mode==="db"?"이 주소를 여는 모든 기기에서 같은 기록을 함께 써요. 따로 연결할 필요가 없어요.":"지금은 가족 공간 서버에 닿지 않아요. 인터넷이 연결되면 자동으로 맞춰져요."}<br>주소를 아는 사람은 누구나 기록을 보고 고칠 수 있으니 가족에게만 알려 주세요.</p></div>`;
   if(FB)return `<div class="card"><h2 style="font-size:20px">가족 공유 · 연결됨</h2><p class="sub" style="margin:6px 0 0">${S.mode==="db"?"이 기기의 기록이 가족 공간과 자동으로 맞춰지고 있어요.":"연결 정보는 있지만 지금은 서버에 닿지 않아요."}<br>가족 코드: <b>${esc(FB.code.slice(0,4))}••••${esc(FB.code.slice(-2))}</b> · 프로젝트: ${esc(FB.cfg.projectId)}</p>
   <p class="sub" style="margin:10px 0 0">다른 기기(아이 태블릿, 가족 휴대폰)에서 아래 ‘연결 링크’를 한 번 열면 바로 같은 달력을 써요. 링크를 아는 사람은 누구나 기록을 보고 고칠 수 있으니 가족에게만 보내 주세요.</p>
   <div class="row" style="justify-content:flex-start"><button class="btn pri" data-act="lnk">연결 링크 복사</button><button class="btn warn" data-act="fbOff">이 기기 연결 끊기</button></div><input class="t" id="lnkBox" readonly value="${esc(joinLink())}" style="margin-top:8px;font-size:13px"></div>`;
